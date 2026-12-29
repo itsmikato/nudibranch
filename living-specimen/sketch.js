@@ -88,6 +88,7 @@ let near = 0;                   // 0 = nobody there, 1 = the pointer is close
 let flight = { x: 0, y: 0 };    // how far it has swum away (share of the frame)
 let view = null;                // where the drawing is on screen
 let last = null;                // previous pointer position, to measure its speed
+let mouseGone = false;          // the mouse has left the page (or the frame it's embedded in)
 let touching = false;           // on touch screens the pointer only counts while a finger is down
 const touchScreen = window.matchMedia('(hover: none)').matches;
 
@@ -331,7 +332,7 @@ function place(p, t, breathe) {
 function draw() {
     if (PRINT) clear();
     else background(PAPER);
-    if (!axis) return;
+    if (!axis || width < 1 || height < 1) return;   // a frame can be 0 wide while its page reflows
 
     const t = PRINT ? PRINT_TIME : millis() / 1000;
     if (!PRINT) {
@@ -346,7 +347,7 @@ function draw() {
     const lineScale = PRINT ? Math.min(width, height) / 700 : 1;
 
     // the drawing fits into the space above the field-guide entry
-    const room = height - (label ? label.elt.offsetHeight : 0);
+    const room = Math.max(1, height - (label ? label.elt.offsetHeight : 0));
     const fit = Math.min(width, room) * (PRINT ? CALM.size : ways.size) / bodyLength;
     const breathe = 1 + ways.breathe * Math.sin(t * 0.7);
 
@@ -460,7 +461,7 @@ function toDrawing(x, y) {
 /* the pointer (or finger): fast frightens the specimen, slow and close is company */
 function noticePointer(dt) {
     const onCanvas = mouseX > 0 && mouseY > 0 && mouseX < width && mouseY < height;
-    const pointerHere = onCanvas && (!touchScreen || touching);
+    const pointerHere = onCanvas && (touching || (!touchScreen && !mouseGone));
     pointer = pointerHere && view ? toDrawing(mouseX, mouseY) : null;
     if (pointer && last) {
         const speed = Math.hypot(mouseX - last.x, mouseY - last.y) / Math.max(dt, 0.001);
@@ -550,16 +551,26 @@ let tapStart = null;
 
 function touchStarted() {
     touching = true;
+    mouseGone = true;               // a laptop with a touchscreen: the finger counts, not the old mouse
     tapStart = { x: mouseX, y: mouseY, t: millis() };
     if (!EMBEDDED) return false;    // full page: no scrolling or zooming while stirring
 }
 
 function touchEnded() {
     touching = false;
-    if (tapStart && millis() - tapStart.t < 300 && Math.hypot(mouseX - tapStart.x, mouseY - tapStart.y) < 12) nextSpecimen();
+    const tap = tapStart && millis() - tapStart.t < 300 && Math.hypot(mouseX - tapStart.x, mouseY - tapStart.y) < 12;
     tapStart = null;
-    if (!EMBEDDED) return false;
+    if (tap) nextSpecimen();
+    if (tap || !EMBEDDED) return false;     // else two quick taps zoom the page around it
 }
+
+// when the finger turns out to scroll the page, the browser cancels the touch and p5 never
+// calls touchEnded: without this the animal would think the finger is still there
+window.addEventListener('touchcancel', () => { touching = false; tapStart = null; });
+
+// p5 only knows where the mouse was last, not that it has left
+document.documentElement.addEventListener('mouseleave', () => { mouseGone = true; });
+document.documentElement.addEventListener('mousemove', () => { mouseGone = false; });
 
 function windowResized() {
     resizeCanvas(windowWidth, windowHeight);

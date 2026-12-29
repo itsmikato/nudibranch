@@ -6,6 +6,8 @@
   <title>Nudibranch – living specimen</title>
   <style>
     html, body { margin: 0; height: 100%; background: #f2efe9; overflow: hidden; }
+    /* a resting finger is company for the animal, not a text selection (iOS copy menu) */
+    html { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
     canvas { display: block; touch-action: none; }   /* a finger stirs instead of scrolling */
     /* the field guide entry under the specimen (written by sketch.js) */
     .entry { position: fixed; left: 0; right: 0; bottom: 0; padding: 0 20px 18px; color: #141414; pointer-events: none; }
@@ -22,6 +24,6 @@
 <!-- open through a local server (the sketch loads the SVG), e.g.
      python3 -m http.server 8765   then   http://localhost:8765/living-specimen/ -->
 <script src="specimens.js?v=6"></script>
-<script src="sketch.js?v=21"></script>  <!-- raise ?v= after changes, Safari caches hard -->
+<script src="sketch.js?v=24"></script>  <!-- raise ?v= after changes, Safari caches hard -->
 </body>
 </html>
