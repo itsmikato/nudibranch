@@ -21,24 +21,24 @@
     .guide em { font: italic 400 60px/1 "EB Garamond", Georgia, serif; letter-spacing: 0; }
     .no { font-size: 36px; }
 
-    .calm { position: absolute; left: 70px; top: 230px; width: 1608px; height: 1500px; border: 0; }
+    .calm { position: absolute; left: 90px; top: 245px; width: 1568px; height: 1470px; border: 0; }
 
-    .entry { position: absolute; left: 120px; top: 1760px; width: 1080px; }
+    .entry { position: absolute; left: 120px; top: 1770px; width: 1010px; }
     .latin { font: italic 400 112px/1.02 "EB Garamond", Georgia, serif; margin: 0; }
     .common { font-size: 38px; margin: 22px 0 0; opacity: .75; }
     .line { font: 400 50px/1.32 "EB Garamond", Georgia, serif; margin: 42px 0 0; }
     .eats { font-size: 32px; margin: 36px 0 0; opacity: .75; }
     .dot { display: inline-block; width: 20px; height: 20px; border-radius: 50%; margin-right: 16px; vertical-align: 2px; }
 
-    .alarm-box { position: absolute; right: 120px; top: 1790px; width: 360px; text-align: center; }
-    .alarm { width: 360px; height: 360px; border: 0; display: block; }
+    .alarm-box { position: absolute; right: 120px; top: 1775px; width: 430px; text-align: center; }
+    .alarm { width: 430px; height: 430px; border: 0; display: block; }
     .alarm-box .mono { font-size: 28px; opacity: .75; margin-top: 8px; }
 
     footer { position: absolute; left: 120px; right: 120px; bottom: 100px; display: flex;
              justify-content: space-between; font-size: 28px; opacity: .6;
              padding-top: 30px; border-top: 2px solid rgba(20, 20, 20, .18); }
   </style>
-  <script src="specimens.js?v=6"></script>
+  <script src="specimens.js?v=10"></script>
 </head>
 <body>
   <header>
@@ -60,7 +60,7 @@
     <div class="mono">alarmed</div>
   </div>
 
-  <footer class="mono"><span>mikato · nudibranch · 2025</span><span>itsmikato.github.io</span></footer>
+  <footer class="mono"><span id="after"></span><span>mikato.studio · 2026</span></footer>
 
   <script>
     const n = Number(new URLSearchParams(location.search).get('n') || 1);
@@ -71,6 +71,8 @@
     document.getElementById('common').innerHTML = `<i class="dot" style="background:${sp.calm[0]}"></i>${sp.name}`;
     document.getElementById('line').textContent = sp.line;
     document.getElementById('eats').textContent = `eats ${sp.eats}`;
+    document.getElementById('after').textContent = sp.after
+      ? `drawn after ernst haeckel’s ${sp.after}, 1904` : 'the first drawing of the series';
     document.getElementById('calm').src = `index.html?print=${n}&state=calm`;
     document.getElementById('alarm').src = `index.html?print=${n}&state=alarm`;
 
