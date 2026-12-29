@@ -10,6 +10,9 @@
 // Like a real nudibranch it reacts to being disturbed: stir fast and it pulls its limbs
 // in, its pastel colours flare into strong warning colours (nudibranchs warn with colour,
 // often of poison taken from their food), then it calms down and slowly unfolds again.
+// The colour starts where it was touched and runs through the body, out to the tips.
+// Each species does this in its own way (`behaviour` in specimens.js): one bristles, one
+// sleeps until your pointer warms it like light, one hides, one flees.
 // A click or tap shows the next specimen of the field guide.
 
 // the drawing: set by the page (<body data-drawing="…">), else the original in this repo
@@ -29,25 +32,37 @@ const STEP = 3;                 // sample a point every 3 units along each outli
 
 // the field guide (the six species, their names and colours): specimens.js
 
-// the motion
-const WAVE = {
+// the motion they share; a species' behaviour can change any of it
+const CALM = {
     angle: 0.12,                // how far the limbs turn around the spine (radians)
     curl: 0.55,                 // extra bend of the outer half of each limb (radians)
     length: 2.2,                // waves along the body
     speed: 1.0,                 // radians per second
     sway: 0.016,                // the spine's own slow side-to-side motion
     breathe: 0.035,             // limbs reaching out and back
+    size: 0.82,                 // share of the frame it fills
+    offset: 0.035, turn: 0.07,  // slow wandering in the frame (share of body, radians)
+    glow: 1,                    // how far the tips' colour reaches into the limbs
+    // frightened
+    contract: 0.38,             // how far the limbs pull in (below 0: they spread)
+    tense: -0.6,                // how the waves change (-0.6: 60 % smaller)
+    hurry: 0,                   // how much faster the waves run
+    bristle: 0,                 // a fast tremble of the limbs (radians)
+    calmDown: 0.55,             // how much fear is left after one second
+    from: 'touch',              // where the colour starts: 'touch' or 'spine'
+    // towards a pointer that comes near slowly
+    sleep: 0,                   // how far the limbs are folded until the pointer's light falls on them
+    hide: 0,                    // how much it fades into the paper until the pointer is close
+    flee: 0,                    // how far it swims away (share of the frame)
 };
 // how far each part of the body runs ahead of or behind the wave (radians). It's a shift
 // that swings back and forth, never a different speed: different speeds would pull
 // neighbouring points further apart every second until the drawing tears
 const RHYTHM = 0.9;
-const DRIFT = { offset: 0.035, turn: 0.07 };   // slow wandering in the frame (share of body, radians)
 
 // the fright
 const STARTLE_SPEED = 900;      // pointer speed (px/s) that starts a fright
-const CONTRACT = 0.38;          // how far the limbs pull in when fully frightened
-const CALM_DOWN = 0.55;         // how much fear is left after one second
+const ALARM_RUN = 0.6;          // seconds the colour needs to run along the whole body
 
 // line widths on screen, in pixels: fine, like a pen line (the shapes' line is the finest)
 const LINE = { outline: 0.8, shapes: 0.5 };
@@ -57,11 +72,21 @@ const INK = '#141414';
 
 // the current species' drawing (all six are read at the start and kept in `drawings`)
 let shapes = [];                // { outline, pts: [{ x, y, s, d, r, o1, o2 }] }
+let tips = [];                  // the ends of the limbs: { p, reach }
 let axis = null;                // centre, direction along the body, and its normal
 let bodyLength = 1, maxD = 1;
 const drawings = [];
 let specimen = 0;
+let ways = CALM;                // how the current species behaves
 let fear = 0;                   // 0 = calm, 1 = fully frightened
+let front = 0;                  // how far the alarm has run from where it started
+let touched = null;             // where it started (in the drawing)
+let beat = 0;                   // the wave's own clock, so that it can speed up without a jump
+let pointer = null;             // the pointer, in the drawing's coordinates
+let light = null;               // follows the pointer softly
+let near = 0;                   // 0 = nobody there, 1 = the pointer is close
+let flight = { x: 0, y: 0 };    // how far it has swum away (share of the frame)
+let view = null;                // where the drawing is on screen
 let last = null;                // previous pointer position, to measure its speed
 let touching = false;           // on touch screens the pointer only counts while a finger is down
 const touchScreen = window.matchMedia('(hover: none)').matches;
@@ -72,11 +97,10 @@ function setup() {
     pixelDensity(Math.min(2, window.devicePixelRatio || 1));
     if (PRINT) {
         specimen = Number(PRINT) - 1;
-        fear = new URLSearchParams(location.search).get('state') === 'alarm' ? 1 : 0;
     }
     noiseSeed(7);               // the rhythms are the same on every visit
 
-    Promise.all(SPECIMENS.map((sp) => fetch(DRAWINGS + sp.drawing).then((res) => res.text())))
+    Promise.all(SPECIMENS.map((sp) => fetch(DRAWINGS + sp.drawing + '?v=3').then((res) => res.text())))
         .then((texts) => {
             texts.forEach((text, i) => (drawings[i] = readDrawing(text)));
             show(specimen);
@@ -86,7 +110,17 @@ function setup() {
 
 /* make a species' drawing the current one */
 function show(i) {
-    ({ shapes, axis, bodyLength, maxD } = drawings[i]);
+    ({ shapes, tips, axis, bodyLength, maxD } = drawings[i]);
+    ways = { ...CALM, ...SPECIMENS[i].behaviour };
+    fear = near = front = 0;
+    touched = pointer = light = null;
+    flight = { x: 0, y: 0 };
+    if (PRINT) {                // a still: awake, visible, the alarm everywhere
+        fear = new URLSearchParams(location.search).get('state') === 'alarm' ? 1 : 0;
+        near = 1;
+        front = Infinity;
+        beat = PRINT_TIME * ways.speed;
+    }
 }
 
 /* every path as a list of points, then the body's axis from all of them */
@@ -114,7 +148,85 @@ function readDrawing(svgText) {
     holder.remove();
 
     findAxis();
-    return { shapes, axis, bodyLength, maxD };
+    return { shapes, tips: findTips(), axis, bodyLength, maxD };
+}
+
+/* the ends of the limbs. On a small picture of the silhouette, the thick middle is the
+   body; every other spot knows how far it is from the body when you walk inside the
+   animal. Where the outline is furthest away, there is a tip */
+function findTips() {
+    const pts = shapes.flatMap((sh) => sh.pts);
+    const x0 = Math.min(...pts.map((p) => p.x)), x1 = Math.max(...pts.map((p) => p.x));
+    const y0 = Math.min(...pts.map((p) => p.y)), y1 = Math.max(...pts.map((p) => p.y));
+    const unit = Math.max(x1 - x0, y1 - y0) / 220;      // one pixel, in the drawing's units
+    const w = Math.ceil((x1 - x0) / unit) + 4, h = Math.ceil((y1 - y0) / unit) + 4;
+    const pic = document.createElement('canvas');
+    pic.width = w; pic.height = h;
+    const g = pic.getContext('2d');
+    for (const sh of shapes) {
+        g.beginPath();
+        for (const p of sh.pts) g.lineTo((p.x - x0) / unit + 2, (p.y - y0) / unit + 2);
+        g.closePath();
+        g.fill();
+        g.stroke();             // thin tips stay connected
+    }
+    const inside = g.getImageData(0, 0, w, h).data;
+    const steps = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1],
+        [1, 1, 1.414], [1, -1, 1.414], [-1, 1, 1.414], [-1, -1, 1.414]];
+
+    // the way from the given spots to every other one
+    const walk = (dist, queue, open) => {
+        for (let q = 0; q < queue.length; q++) {
+            const i = queue[q], x = i % w, y = (i - x) / w;
+            for (const [sx, sy, len] of steps) {
+                const nx = x + sx, ny = y + sy, k = ny * w + nx;
+                if (nx < 0 || ny < 0 || nx >= w || ny >= h || !open(k)) continue;
+                if (dist[i] + len < dist[k] - 0.001) { dist[k] = dist[i] + len; queue.push(k); }
+            }
+        }
+        return dist;
+    };
+    const isIn = (k) => inside[k * 4 + 3] > 100;
+    const thick = new Float32Array(w * h).fill(Infinity), edge = [];
+    for (let k = 0; k < w * h; k++) if (!isIn(k)) { thick[k] = 0; edge.push(k); }
+    walk(thick, edge, isIn);
+    let most = 0;
+    for (let k = 0; k < w * h; k++) most = Math.max(most, thick[k]);
+
+    // the body: where it's thick, and the spine up to near its ends
+    const far = new Float32Array(w * h).fill(Infinity), body = [];
+    for (let k = 0; k < w * h; k++) {
+        if (!isIn(k)) continue;
+        const x = (k % w - 2) * unit + x0 - axis.cx, y = (Math.floor(k / w) - 2) * unit + y0 - axis.cy;
+        const s = x * axis.ux + y * axis.uy, d = x * axis.nx + y * axis.ny;
+        const spine = Math.abs(d) < 0.03 * bodyLength && Math.abs(s) < 0.3 * bodyLength;
+        if (thick[k] > 0.55 * most || spine) { far[k] = 0; body.push(k); }
+    }
+    walk(far, body, isIn);
+    const farAt = (p) => {
+        const v = far[Math.round((p.y - y0) / unit + 2) * w + Math.round((p.x - x0) / unit + 2)];
+        return Number.isFinite(v) ? v * unit : 0;
+    };
+
+    const found = [];
+    const around = Math.max(2, Math.round(0.018 * bodyLength / STEP));
+    for (const sh of shapes.filter((o) => o.outline)) {
+        const f = sh.pts.map(farAt), n = f.length;
+        for (let i = 0; i < n; i++) {
+            if (f[i] < 0.05 * bodyLength) continue;
+            let top = true;
+            for (let j = 1; j <= around && top; j++) {
+                top = f[i] >= f[(i + j) % n] && f[i] > f[(i - j + n) % n];
+            }
+            if (!top) continue;
+            // a tip is pointed: the outline turns back there (a bay between two limbs doesn't)
+            const p = sh.pts[i], a = sh.pts[(i + around * 2) % n], b = sh.pts[(i - around * 2 + n * 2) % n];
+            const ax = a.x - p.x, ay = a.y - p.y, bx = b.x - p.x, by = b.y - p.y;
+            if ((ax * bx + ay * by) / (Math.hypot(ax, ay) * Math.hypot(bx, by) || 1) < -0.1) continue;
+            found.push({ p: sh.pts[i], reach: Math.min(f[i] * 0.9, 0.2 * bodyLength) });
+        }
+    }
+    return found;
 }
 
 /* the body's direction: the main axis of all points (principal component) */
@@ -161,33 +273,55 @@ function rotate2(x, y, a) {
     return [x * c - y * s, x * s + y * c];
 }
 
+const smooth = (x) => { const k = Math.max(0, Math.min(1, x)); return k * k * (3 - 2 * k); };
+
+/* how alarmed this spot is: nothing until the alarm has run there from where it began */
+function alarmAt(p) {
+    if (fear < 0.002) return 0;
+    if (front === Infinity) return fear;
+    const way = ways.from === 'spine' || !touched ? Math.abs(p.d) * 1.6 : Math.hypot(p.x - touched.x, p.y - touched.y);
+    return fear * smooth((front - way) / (0.22 * bodyLength));
+}
+
+/* how much of the pointer's light falls on this spot */
+function lightAt(p) {
+    if (PRINT) return 1;
+    if (!light) return 0;
+    const k = Math.hypot(p.x - light.x, p.y - light.y) / (0.42 * bodyLength);
+    return near * Math.exp(-k * k);
+}
+
 /* where a point of the drawing is at time t */
 function place(p, t, breathe) {
     // the same speed everywhere, plus a bounded shift that drifts slowly over time
     const shift = p.o1 * Math.sin(t * 0.21) + p.o2 * Math.cos(t * 0.17);
-    const phase = (p.s / bodyLength) * WAVE.length * TWO_PI - t * WAVE.speed + shift;
+    const phase = (p.s / bodyLength) * ways.length * TWO_PI - beat + shift;
     const wave = Math.sin(phase);
-    // a frightened specimen holds its limbs tight: smaller waves, pulled in
-    const tense = 1 - 0.6 * fear;
-    const d = p.d * breathe * (1 - CONTRACT * fear * Math.pow(p.r, 1.2));
+    // frightened, most species hold their limbs tight: smaller waves, pulled in
+    const alarm = alarmAt(p);
+    const folded = ways.sleep * (1 - lightAt(p));
+    const tense = (1 + ways.tense * alarm) * (1 - Math.min(1, folded * 1.6));
+    const d = p.d * breathe * (1 - Math.max(ways.contract * alarm, folded) * Math.pow(p.r, 1.2)
+        - (ways.contract < 0 ? ways.contract * alarm * p.r : 0));
+    const tremble = ways.bristle * alarm * Math.sin(t * 34 + p.s / bodyLength * 60);
 
     // 1. the whole limb turns around its spot on the spine
-    let [ox, oy] = rotate2(axis.nx * d, axis.ny * d, WAVE.angle * tense * wave * Math.pow(p.r, 1.3));
+    let [ox, oy] = rotate2(axis.nx * d, axis.ny * d, (ways.angle * tense * wave + tremble) * Math.pow(p.r, 1.3));
 
     // 2. beyond the middle of the limb a second bend: the tips curl
     const knee = 0.45;
     if (p.r > knee) {
         const k = (p.r - knee) / (1 - knee);
         const px = ox * (knee / p.r), py = oy * (knee / p.r);
-        const bend = WAVE.curl * tense * Math.sin(phase - 0.8) * k * k * Math.sign(p.d);
+        const bend = ways.curl * tense * Math.sin(phase - 0.8) * k * k * Math.sign(p.d);
         const [bx, by] = rotate2(ox - px, oy - py, bend);
         ox = px + bx;
         oy = py + by;
     }
 
     // the spine sways gently; a fright adds a small shiver
-    const sway = WAVE.sway * bodyLength * Math.sin(phase * 0.5 - t * 0.4)
-        + fear * 0.004 * bodyLength * Math.sin(t * 40 + p.s * 0.05);
+    const sway = ways.sway * bodyLength * Math.sin(phase * 0.5 - t * 0.4)
+        + alarm * 0.004 * bodyLength * Math.sin(t * 40 + p.s * 0.05);
     return [
         axis.cx + axis.ux * p.s + ox + axis.nx * sway,
         axis.cy + axis.uy * p.s + oy + axis.ny * sway,
@@ -203,56 +337,67 @@ function draw() {
     if (!PRINT) {
         const dt = Math.min(0.1, deltaTime / 1000);
         noticePointer(dt);
-        fear *= Math.pow(CALM_DOWN, dt);
+        fear *= Math.pow(ways.calmDown, dt);
+        front += bodyLength / ALARM_RUN * dt;
+        beat += ways.speed * (1 + ways.hurry * fear) * dt;
+        swimAway(dt);
     }
     // the screen lines are set in pixels; a large print canvas scales them up
     const lineScale = PRINT ? Math.min(width, height) / 700 : 1;
 
     // the drawing fits into the space above the field-guide entry
     const room = height - (label ? label.elt.offsetHeight : 0);
-    const fit = Math.min(width, room) * 0.82 / bodyLength;
-    const breathe = 1 + WAVE.breathe * Math.sin(t * 0.7);
-    const colours = currentColours();
+    const fit = Math.min(width, room) * (PRINT ? CALM.size : ways.size) / bodyLength;
+    const breathe = 1 + ways.breathe * Math.sin(t * 0.7);
 
-    push();
     // float: wander and turn slowly around the middle of the frame
-    translate(width / 2 + Math.sin(t * 0.13) * DRIFT.offset * bodyLength * fit,
-              room / 2 + Math.cos(t * 0.11) * DRIFT.offset * bodyLength * fit);
-    drawingContext.rotate(Math.sin(t * 0.09) * DRIFT.turn);
+    view = {
+        x: width / 2 + Math.sin(t * 0.13) * ways.offset * bodyLength * fit + flight.x * width,
+        y: room / 2 + Math.cos(t * 0.11) * ways.offset * bodyLength * fit + flight.y * room,
+        turn: Math.sin(t * 0.09) * ways.turn,
+        fit,
+    };
+    const ctx = drawingContext;
+    push();
+    translate(view.x, view.y);
+    ctx.rotate(view.turn);
     scale(fit);
     translate(-axis.cx, -axis.cy);
 
-    // body colour near the spine, tip colour towards the ends of the limbs; the
-    // gradient pulls in with the limbs, so a frightened specimen keeps its warning tips
-    const reach = maxD * breathe * (1 - CONTRACT * fear);
-    const gradient = drawingContext.createLinearGradient(
-        axis.cx - axis.nx * reach, axis.cy - axis.ny * reach,
-        axis.cx + axis.nx * reach, axis.cy + axis.ny * reach);
-    gradient.addColorStop(0.04, colours.tip);
-    gradient.addColorStop(0.36, colours.body);
-    gradient.addColorStop(0.64, colours.body);
-    gradient.addColorStop(0.96, colours.tip);
+    const paths = shapes.map((sh) => {
+        const path = new Path2D();
+        for (const p of sh.pts) path.lineTo(...place(p, t, breathe));
+        path.closePath();
+        return path;
+    });
 
-    for (const sh of shapes) {
-        if (sh.outline) {
-            noFill();
-            stroke(INK);
-            strokeWeight(LINE.outline * lineScale / fit);
-        } else {
-            // the coloured shapes keep the drawing's black linework around them
-            stroke(INK);
-            strokeWeight(LINE.shapes * lineScale / fit);
-            strokeJoin(ROUND);
-            fill(colours.body);
-            drawingContext.fillStyle = gradient;
-        }
-        beginShape();
-        for (const p of sh.pts) {
-            const [x, y] = place(p, t, breathe);
-            vertex(x, y);
-        }
-        endShape(CLOSE);
+    // the body's colour, then the limbs' colour over it: strongest at each tip, gone at
+    // the limb's base. Only inside the shapes
+    const all = new Path2D();
+    shapes.forEach((sh, i) => { if (!sh.outline) all.addPath(paths[i]); });
+    ctx.fillStyle = bodyFill();
+    ctx.fill(all);
+    ctx.save();
+    ctx.clip(all);
+    for (const tip of tips) {
+        const [x, y] = place(tip.p, t, breathe);
+        const c = colourAt(tip.p, 1, t), reach = tip.reach * ways.glow;
+        const glow = ctx.createRadialGradient(x, y, 0, x, y, reach);
+        glow.addColorStop(0, rgb(c));
+        glow.addColorStop(0.4, rgb(c, 0.75));
+        glow.addColorStop(1, rgb(c, 0));
+        ctx.fillStyle = glow;
+        ctx.fillRect(x - reach, y - reach, 2 * reach, 2 * reach);
     }
+    ctx.restore();
+
+    // the black linework
+    ctx.strokeStyle = rgb(mix(hex(INK), hex(PAPER), 0.8 * hidden()));
+    ctx.lineJoin = 'round';
+    shapes.forEach((sh, i) => {
+        ctx.lineWidth = (sh.outline ? LINE.outline : LINE.shapes) * lineScale / fit;
+        ctx.stroke(paths[i]);
+    });
     pop();
 
     if (PRINT) {
@@ -263,25 +408,105 @@ function draw() {
     drawLabel();
 }
 
-/* the specimen's colours right now: pastel when calm, warning colours when frightened */
-function currentColours() {
-    const sp = SPECIMENS[specimen];
-    const flare = Math.min(1, fear * 1.4);
-    return {
-        body: lerpColor(color(sp.calm[0]), color(sp.alarm[0]), flare).toString('#rrggbb'),
-        tip: lerpColor(color(sp.calm[1]), color(sp.alarm[1]), flare).toString('#rrggbb'),
-    };
+const hex = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+const mix = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
+const rgb = (c, alpha = 1) => `rgba(${c.map(Math.round).join(',')},${alpha})`;
+
+/* how much it fades into the paper: only a hiding species, until someone is close */
+function hidden() {
+    return ways.hide * (1 - Math.max(near, Math.min(1, fear * 2)));
 }
 
-/* a fast pointer (or finger) frightens the specimen */
+/* the colour of a spot (part 0 = body, 1 = tip): pastel when calm, a warning colour once
+   the alarm has reached it */
+function colourAt(p, part, t = 0) {
+    const sp = SPECIMENS[specimen];
+    const flare = Math.min(1, alarmAt(p) * 1.4);
+    let c = mix(hex(sp.calm[part]), hex(sp.alarm[part]), flare);
+    c = mix(c, hex(PAPER), Math.max(hidden(), 0.6 * ways.sleep * (1 - lightAt(p)) * (1 - flare)));
+    // embers: the tips of a hiding species glimmer while it's alarmed
+    if (ways.hide && part && !PRINT) c = mix(c, hex(sp.calm[0]), 0.3 * flare * (0.5 + 0.5 * Math.sin(t * 3 + p.s * 0.09)));
+    return c;
+}
+
+/* the body's fill: the alarm runs through it, in a circle from where it was touched or
+   from the spine to both sides */
+function bodyFill() {
+    const ctx = drawingContext;
+    const spine = ways.from === 'spine' || !touched;
+    // asleep, the light matters more than the (faded) alarm
+    const spot = ways.sleep && light && fear < 0.05 ? light : touched;
+    const size = spine && !(ways.sleep && spot) ? maxD : 1.2 * bodyLength;
+    const { cx, cy, nx, ny } = axis;
+    let fill, at;
+    if (size === maxD || !spot) {
+        fill = ctx.createLinearGradient(cx - nx * maxD, cy - ny * maxD, cx + nx * maxD, cy + ny * maxD);
+        at = (k) => { const d = (2 * k - 1) * maxD; return { x: cx + nx * d, y: cy + ny * d, d }; };
+    } else {
+        fill = ctx.createRadialGradient(spot.x, spot.y, 0, spot.x, spot.y, size);
+        // the colour only depends on the distance, so any direction will do
+        at = (k) => ({ x: spot.x + k * size, y: spot.y, d: 0 });
+    }
+    for (let i = 0; i <= 16; i++) fill.addColorStop(i / 16, rgb(colourAt(at(i / 16), 0)));
+    return fill;
+}
+
+/* a point on screen, in the drawing's coordinates */
+function toDrawing(x, y) {
+    const [dx, dy] = rotate2(x - view.x, y - view.y, -view.turn);
+    return { x: axis.cx + dx / view.fit, y: axis.cy + dy / view.fit };
+}
+
+/* the pointer (or finger): fast frightens the specimen, slow and close is company */
 function noticePointer(dt) {
     const onCanvas = mouseX > 0 && mouseY > 0 && mouseX < width && mouseY < height;
     const pointerHere = onCanvas && (!touchScreen || touching);
-    if (pointerHere && last) {
+    pointer = pointerHere && view ? toDrawing(mouseX, mouseY) : null;
+    if (pointer && last) {
         const speed = Math.hypot(mouseX - last.x, mouseY - last.y) / Math.max(dt, 0.001);
-        if (speed > STARTLE_SPEED) fear = Math.min(1, fear + (speed / STARTLE_SPEED) * 0.35 * dt * 10);
+        if (speed > STARTLE_SPEED) {
+            if (fear < 0.15) startle();
+            fear = Math.min(1, fear + (speed / STARTLE_SPEED) * 0.35 * dt * 10);
+        }
     }
     last = pointerHere ? { x: mouseX, y: mouseY } : null;
+
+    // company: it takes a moment to notice, and to forget
+    const close = pointer && Math.hypot(pointer.x - axis.cx, pointer.y - axis.cy) < 0.6 * bodyLength;
+    near += ((close ? 1 : 0) - near) * (1 - Math.exp(-dt * (close ? 1.6 : 0.6)));
+    if (pointer) {
+        const k = light ? 1 - Math.exp(-dt * 2.5) : 1;
+        light = light || { ...pointer };
+        light.x += (pointer.x - light.x) * k;
+        light.y += (pointer.y - light.y) * k;
+    }
+}
+
+/* a new fright starts at the spot of the animal that's closest to the pointer */
+function startle() {
+    front = 0;
+    let best = Infinity;
+    for (const sh of shapes) {
+        for (const p of sh.pts) {
+            const d = Math.hypot(p.x - pointer.x, p.y - pointer.y);
+            if (d < best) { best = d; touched = { x: p.x, y: p.y }; }
+        }
+    }
+}
+
+/* a shy species keeps away from the pointer, faster when frightened, and comes back */
+function swimAway(dt) {
+    if (!ways.flee || !view) return;
+    let tx = 0, ty = 0;
+    if (pointer) {
+        const dx = view.x - mouseX, dy = view.y - mouseY, d = Math.hypot(dx, dy) || 1;
+        const push = ways.flee * smooth(1.5 - d / (0.5 * bodyLength * view.fit));
+        tx = flight.x + dx / d * push;
+        ty = flight.y + dy / d * push;
+    }
+    const k = 1 - Math.exp(-dt * (pointer ? 1.2 + 3 * fear : 0.5));
+    flight.x = constrain(flight.x + (tx - flight.x) * k, -0.24, 0.24);
+    flight.y = constrain(flight.y + (ty - flight.y) * k, -0.2, 0.2);
 }
 
 /* the field guide entry, as HTML over the canvas (so the line wraps and is set in
@@ -295,7 +520,8 @@ function drawLabel() {
         label.parent(document.body);
     }
     const sp = SPECIMENS[specimen];
-    const state = fear > 0.25 ? 'alarmed' : 'calm';
+    const [alone, company] = sp.states || ['calm', 'calm'];
+    const state = fear > 0.25 ? 'alarmed' : near > 0.5 ? company : alone;
     const key = specimen + state;
     if (key === shown) return;
     shown = key;
@@ -304,7 +530,7 @@ function drawLabel() {
         `<p class="entry-meta">No. ${no} · <i>${sp.latin}</i> · ${sp.name}</p>` +
         `<p class="entry-line">${sp.line}</p>` +
         `<p class="entry-meta">eats ${sp.eats} · <span class="entry-state">${state}</span>` +
-        `<span class="entry-hint"> · stir fast to startle · tap: next</span></p>`
+        `<span class="entry-hint"> · ${sp.hint || 'stir fast to startle'} · tap: next</span></p>`
     );
 }
 

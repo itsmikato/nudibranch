@@ -1,9 +1,11 @@
 # Field-guide drawings
 
 One drawing per Mikatoa species, used by the live specimen (`../living-specimen/`) and the
-posters. `01-mint-drifter.svg` is the original Nudibranch drawing; the other five are made
-with `trace.py` from Ernst Haeckel's nudibranch plates in *Kunstformen der Natur* (1904,
-public domain, via Wikimedia Commons):
+posters. `01-mint-drifter.svg` is the original Nudibranch drawing and sets the style. `draw.py`
+draws the other five with the same strokes: a long stripe along the body, shoulders with a ball
+and a joined arm, loose pointed fingers, a mark on the head, and a fine skin that runs on past
+every tip. Their poses and anatomy follow Ernst Haeckel's nudibranch plates in *Kunstformen der
+Natur* (1904, public domain, via Wikimedia Commons):
 
 | Drawing | Haeckel's species |
 |---|---|
@@ -13,10 +15,9 @@ public domain, via Wikimedia Commons):
 | `05-sand-ember.svg` | *Doto coronata* |
 | `06-ink-ghost.svg` | *Ancula gibbosa* |
 
-`trace.py` takes Haeckel's contour lines, makes each larger area between them one black
-form, lets small details join the nearest form, and leaves paper only where forms meet –
-the technique of the original drawing. Settings per species are at the top of the file.
+    python draw.py [folder]     # needs potrace, numpy, scipy; about 5 seconds
 
-    python trace.py <folder with the Haeckel images>     # needs potrace, Pillow, shapely, numpy, scipy
+Each species is one short function at the end of `draw.py`.
 
-`haeckel-before-after.png` shows Haeckel's drawings above the results.
+`trace.py` and `haeckel-before-after.png` belong to the first version (October 2026), which traced
+Haeckel's contours. Running `trace.py` would overwrite the drawings with that version.
